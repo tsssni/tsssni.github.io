@@ -194,6 +194,14 @@ $I_i$的下标$i$来自父节点的分裂位置$\gamma$或$\gamma + 1$, 即其�
 2. 由于子树内所有键的公共前缀均长于$\delta_{\text{parent}}$, 沿$d$倍增$l_{\max}$再二分得满足$\delta(i, k) > \delta_{\text{parent}}$的最远下标$j = i + l \cdot d$.
 3. 令$\delta_{\text{split}} = \delta(i, j) > \delta_{\text{parent}}$, 在$[0, l)$内二分找最后一个满足$\delta(i, i + s \cdot d) > \delta_{\text{split}}$的步数$s$, 分裂点$\gamma = i + s \cdot d + \min(d, 0)$.
 
+### PLOC
+
+令初始活跃簇序列$C = [c_0, \dots, c_{n-1}]$, 给定搜索半径$r$与合并代价$f$, 迭代直至$n = 1$:
+
+1. 在窗口$N(i) = \{j \in [0, n) \mid 0 < |j - i| \le r\}$内找合并代价最小的邻居$\text{nn}(i) = \arg\min_{j \in N(i)} f(c_i, c_j)$, 代价相同时取序号最小的$j$以保证无环.
+2. 记合并条件$u_i = (\text{nn}(\text{nn}(i)) = i \land i < \text{nn}(i))$, 存活条件$v_i = \neg(\text{nn}(\text{nn}(i)) = i \land i > \text{nn}(i))$. 令$k_i = |\{t < i \mid u_t\}|$, $u_i$为真时合并$(c_i, c_{\text{nn}(i)})$写入$I_{n - 2 - k_i}$.
+3. 令$p_i = |\{t < i \mid v_t\}|$, $v_i$为真时写入$C'_{p_i}$, 更新$n \leftarrow |\{i \mid v_i\}|$.
+
 ### 加速树压缩
 
 pbrt在`flattenBVH()`中实现压缩, 压缩后的二叉树转为数组存储, 利用下标表达父子关系. 压缩后的节点存储为`LinearBVHNode`, 最终得到的数组指针存储在`BVHAggregate`中.
