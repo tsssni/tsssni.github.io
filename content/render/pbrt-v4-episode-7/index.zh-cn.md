@@ -52,7 +52,7 @@ FloatTexture alpha;
 
 线性的与所有图元求交带来的时间复杂度是显著的, 需要通过将多个图元聚合来减小求交的规模. 目前主要有两类主流方案, 物体细分由`BVHAggregate`实现, 空间细分由`KdTreeAggregate`实现. 聚合图元通过`TransformedPrimitive`或`AnimatedPrimitive`存储, 不考虑材质与光照.
 
-## 包围结构层级
+## BVH
 
 包围结构层级(bounding volume hierarchies)即为BVH, pbrt使用以下几种分割方法, `SAH`具有最高的分割质量, `HLBVH`相对效率较高, 后两类效果较差, 主要用于比较.
 
@@ -60,7 +60,7 @@ FloatTexture alpha;
 enum class SplitMethod { SAH, HLBVH, Middle, EqualCounts };
 ```
 
-### 包围结构层级构建
+### 构建
 
 BVH构建分为三步, 首先计算图元的包围信息存储在数组中, 其次根据分割方法构建二叉树, 每个节点存储一个或多个图元的引用, 最后将树压缩为更高效的无指针实现, 与在树的构建过程中压缩相比这种方法的实现更为简单.
 
@@ -100,7 +100,7 @@ mid = midIter - bvhPrimitives.begin();
 
 对于无法分割为两组的情况, pbrt会回退到`EqualCounts`方法, 即通过`std::nth_element`使得位于中间的图元处在正确的位置上, 其余根据图元中心位置分为两组. `std::nth_element`内部采用部分快速排序, 由于不需要完全排序, 时间复杂度为$O(n)$.
 
-### 表面面积启发式分割
+### SAH
 
 前两种方法往往会得到不理想的分割结果导致较高的求交开销, 表面面积启发式分割(Surface Area Heuristic, SAH)是较优的分割方法.
 
@@ -157,7 +157,7 @@ Float leafCost = bvhPrimitives.size();
 minCost = 1.f / 2.f + minCost / bounds.SurfaceArea();
 ```
 
-### 线性包围结构层级分割
+### LBVH
 
 线性包围结构层级分割即LBVH分割方法. 每个节点都计算SAH开销较大, 且不利于并行化. LBVH可以解决这些问题, 它通过Morton码对包围盒中心排序, 选取中间的图元进行分割. pbrt实现了层级线性包围结构层级(hierarchical linear bounding volume hierarchy, HLBVH), 自底向上构建BVH.
 
@@ -176,6 +176,23 @@ struct LBVHTreelet {
 ```
 
 pbrt首先根据高12位进行图元分簇, 完成分簇后立即分配`BVHBuildNode`所需的空间, 即$2^n - 1$个节点. 由于每次并行处理的图元簇都具有相同的高位, 包围盒可以从中获取. 同时当前分割位与分割轴是相关的, 无需额外进行分割轴的选取, 处理到最后一位或图元数小于阈值时会创建叶节点. 叶子节点建立完成后即可开始创建中间节点, 由于所有节点已经按照Morton码排序, 创建过程中节省了许多划分与重排的开销. 各个高位对应的子树都处理完成后, 剩余节点仍然采用SAH构建
+
+### Karras
+
+每个内部节点都有两个子节点的二叉树若有$N$个叶子, 则必然恰好有$N - 1$个内部节点, 因为每次分裂将一个区间切为两段, 经过$N - 1$次分裂才能得到$N$个叶子. 将$N$个叶子和$N - 1$个内部节点分别存放在两个独立数组$L$和$I$中, 根节点固定位于$I_0$, 任意内部节点的左右子节点索引均直接由其分裂位置$\gamma$决定.
+
+当覆盖区间$[a, b]$的内部节点在$(\gamma, \gamma + 1)$处分裂为左区间$[a, \gamma]$与右区间$[\gamma + 1, b]$时:
+
+- 左区间非叶子则存放在$I_\gamma$, 否则在$L_\gamma$.
+- 右区间非叶子则存放在$I_{\gamma + 1}$, 否则在$L_{\gamma + 1}$.
+
+该布局保证了$I_0 \dots I_{N-2}$与$N - 1$个内部节点不会发生索引冲突: 左子树$[a, \gamma]$在$\gamma$分裂, 后代不存在分裂在$\gamma$的内部节点占用$I_\gamma$; 同理右子树$[\gamma + 1, b]$的后代不占用$I_{\gamma+1}$. 即使深层分裂点在$\gamma - 1$或$\gamma + 1$, 此时为叶子节点$L_\gamma$或$L_{\gamma+1}$, 不占用内部节点数组.
+
+$I_i$的下标$i$来自父节点的分裂位置$\gamma$或$\gamma + 1$, 即其覆盖区间的左或右端点, 可启动$N - 1$个线程并行构造. 记$\delta(i, j)$为第$i$、$j$个键的最长公共前缀位数, 越界为$-1$:
+
+1. 比较$\delta_l = \delta(i, i - 1)$与$\delta_r = \delta(i, i + 1)$, 父节点对应的公共前缀是较短的$\delta_{\text{parent}} = \min(\delta_l, \delta_r)$, 分裂后的子树前缀必然更长, 因此左边更长即为左子树向左延伸, 否则为右子树向右延伸, $d = \text{sign}(\delta_r - \delta_l)$.
+2. 由于子树内所有键的公共前缀均长于$\delta_{\text{parent}}$, 沿$d$倍增$l_{\max}$再二分得满足$\delta(i, k) > \delta_{\text{parent}}$的最远下标$j = i + l \cdot d$.
+3. 令$\delta_{\text{split}} = \delta(i, j) > \delta_{\text{parent}}$, 在$[0, l)$内二分找最后一个满足$\delta(i, i + s \cdot d) > \delta_{\text{split}}$的步数$s$, 分裂点$\gamma = i + s \cdot d + \min(d, 0)$.
 
 ### 加速树压缩
 
