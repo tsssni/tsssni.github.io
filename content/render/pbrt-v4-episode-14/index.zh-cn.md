@@ -436,28 +436,52 @@ $$
 
 引入体渲染后, 直接光源与表面间的透射率也需要被考虑进PDF, 因此pbrt对路径追踪与直接光照使用不同的采样技术. 路径追踪采用`SimpleVolPathIntegrator`使用的差值跟踪, pbrt称之为单向路径采样, PDF用$p_u$表示. 直接光照则采用比率跟踪获取透射率, 称之为光源路径采样, PDF用$p_l$表示.
 
-单向路径采样概率如下, $p_s$为在$p_{n-1}$选择散射到并沿$\omega_n$传播的概率, $p_{\emptyset}$为实散射之间的空散射顶点对应的概率, 最后一项的$T_{\text{maj}}(p_m \to r_n)$代表着所有采样到超过$p_n$的点的累积概率.
+单向路径采样概率如下, $p_s$为在$r_{n-1}$选择散射并沿$\omega_n$传播的概率, $p_{\emptyset}$为实散射之间的空散射顶点对应的概率. 末段$T_{\text{maj}}(p_m \to r_n)$代表着所有采样到超过$r_n$的点的累积概率, 终点位于体积($r_n \in V$)时由采样$T_{\text{maj}}$直接选中当前顶点, 需额外乘上$\sigma_{\text{maj}}(r_n)$, 记作$\hat{p}_t(r_n)$.
 
 $$
 \begin{equation}
 \begin{aligned}
+\hat{p}_t(r_n)&=
+\begin{cases}
+1 & r_n \in A\\
+\sigma_{\text{maj}}(r_n) & r_n \in V
+\end{cases}
+\\
 p_u(\bar{p}_n)
 &=p_u(\bar{p}_{n-1})p_s(r_{n-1})p_{\emptyset}(r_{n-1},r_n)\\
-&=p_u(\bar{p}_{n-1})\frac{\sigma_s(p_{n-1})}{\sigma_{\text{maj}}(p_{n-1})}p_\omega(r_n|r_{n-1}, \omega_n)(\prod_{k=1}^m\frac{\sigma_n(p_k)}{\sigma_{\text{maj}}(p_k)}\sigma_{\text{maj}}(p_k)T_{\text{maj}}(p_{k-1} \to p_k))T_{\text{maj}}(p_m \to r_n)\\
-&=p_u(\bar{p}_{n-1})\frac{\sigma_s(p_{n-1})}{\sigma_{\text{maj}}(p_{n-1})}p_\omega(r_n|r_{n-1}, \omega_n)(\prod_{k=1}^m\sigma_n(p_k)T_{\text{maj}}(p_{k-1} \to p_k))T_{\text{maj}}(p_m \to r_n)
+&=p_u(\bar{p}_{n-1})\frac{\sigma_s(p_{n-1})}{\sigma_{\text{maj}}(p_{n-1})}p_\omega(r_n|r_{n-1}, \omega_n)(\prod_{k=1}^m\frac{\sigma_n(p_k)}{\sigma_{\text{maj}}(p_k)}\sigma_{\text{maj}}(p_k)T_{\text{maj}}(p_{k-1} \to p_k))\hat{p}_t(r_n)T_{\text{maj}}(p_m \to r_n)\\
+&=p_u(\bar{p}_{n-1})\frac{\sigma_s(p_{n-1})}{\sigma_{\text{maj}}(p_{n-1})}p_\omega(r_n|r_{n-1}, \omega_n)(\prod_{k=1}^m\sigma_n(p_k)T_{\text{maj}}(p_{k-1} \to p_k))\hat{p}_t(r_n)T_{\text{maj}}(p_m \to r_n)
 \end{aligned}
 \end{equation}
 $$
 
-光源路径采样的概率与单向路径采样类似, 由于直接光照下散射点与光源之间不会发生散射, 这里不包含选择折射的概率.
+光源路径采样的概率与单向路径采样类似, 直接光照下散射点与光源之间不会发生实散射, 终点已由光源采样确定, 末段不含$\sigma_{\text{maj}}(r_n)$. 面积光源按立体角采样的PDF为$p_{l,\omega}(\omega_n)$, 体积光源按体积采样的PDF为$p_{l,V}(r_n)$, 转换到$\mathrm{d}t\mathrm{d}\omega$后统一记作$\hat{p}_l(r_n)$.
 
 $$
 \begin{equation}
 \begin{aligned}
+\hat{p}_l(r_n)&=
+\begin{cases}
+p_{l,\omega}(\omega_n) & r_n \in A\\
+\Vert r_n - r_{n-1}\Vert^2 p_{l,V}(r_n) & r_n \in V
+\end{cases}
+\\
 p_l(\bar{p}_n)
 &=p_u(\bar{p}_{n-1})p_s(r_{n-1})p_{\emptyset}(r_{n-1},r_n)\\
-&=p_u(\bar{p}_{n-1})\frac{\sigma_s(p_{n-1})}{\sigma_{\text{maj}}(p_{n-1})}p_{l,\omega}(\omega_n)(\prod_{k=1}^m\sigma_{\text{maj}}(p_k)T_{\text{maj}}(p_{k-1} \to p_k))T_{\text{maj}}(p_m \to r_n)
+&=p_u(\bar{p}_{n-1})\frac{\sigma_s(p_{n-1})}{\sigma_{\text{maj}}(p_{n-1})}\hat{p}_l(r_n)(\prod_{k=1}^m\sigma_{\text{maj}}(p_k)T_{\text{maj}}(p_{k-1} \to p_k))T_{\text{maj}}(p_m \to r_n)
 \end{aligned}
+\end{equation}
+$$
+
+若光源在局部空间下采样, 局部到渲染空间的线性变换为$M$, 局部单位方向为$\omega_l$, 单位圆锥体积$\frac{1}{3}\mathrm{d}\omega_l$变换后满足$\frac{1}{3}\Vert M\omega_l\Vert^3\mathrm{d}\omega=\frac{1}{3}|\det M|\mathrm{d}\omega_l$, 沿该方向的距离满足$\mathrm{d}t=\Vert M\omega_l\Vert\mathrm{d}t_l$, 局部空间到渲染空间的PDF变换Jacobian如下.
+
+$$
+\begin{equation}
+\hat{p}_l(r_n)=
+\begin{cases}
+\frac{\Vert M\omega_l\Vert^3}{|\det M|}\hat{p}_{l,\text{local}}(r_n) & r_n \in A\\
+\frac{\Vert M\omega_l\Vert^2}{|\det M|}\hat{p}_{l,\text{local}}(r_n) & r_n \in V
+\end{cases}
 \end{equation}
 $$
 
@@ -467,7 +491,7 @@ $$
 \begin{equation}
 \begin{aligned}
 \hat{P}(\bar{p}_n)
-&=\frac{\omega_u(\bar{p}_n)}{\frac{1}{m}}\frac{\hat{T}(\bar{p}_n)L_e(p_n \to p_{n-1})}{p_{u,\lambda_1}(\bar{p}_n)}+\frac{\omega_l(\bar{p}'_n)}{\frac{1}{m}}\frac{\hat{T}(\bar{p}'_n)L_e(p'_n \to p'_{n-1})}{p_{l,\lambda_1}(\bar{p}'_n)}
+&=\frac{\omega_u(\bar{p}_n)}{\frac{1}{m}}\frac{\hat{T}(\bar{p}_n)\hat{L}_e(p_n \to p_{n-1})}{p_{u,\lambda_1}(\bar{p}_n)}+\frac{\omega_l(\bar{p}'_n)}{\frac{1}{m}}\frac{\hat{T}(\bar{p}'_n)\hat{L}_e(p'_n \to p'_{n-1})}{p_{l,\lambda_1}(\bar{p}'_n)}
 \end{aligned}
 \end{equation}
 $$
